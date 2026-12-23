@@ -139,3 +139,13 @@ The dependency gate is [`.github/workflows/dependency-review.yml`](../.github/wo
   check, add `dependency-review` to the branch-protection ruleset — it is kept
   out of `ci.yml` so that the `ci` job stays the single, secret-free required
   check it is documented to be.
+
+## Release dependency inventories
+
+Each future tag release generates two CycloneDX SBOM assets from the committed
+lockfile: the production dependency graph and the full graph including dev
+tooling. They are generated before publication and attached to the matching
+GitHub Release without adding a runtime dependency or changing the npm tarball.
+See [Release dependency inventory](releasing.md#release-dependency-inventory-cyclonedx-sbom)
+for asset names, scope and consumer verification. They are not signed and do
+not replace the dependency review gate or the consumer's own lockfile audit.
