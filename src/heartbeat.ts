@@ -327,6 +327,13 @@ export interface HeartbeatHandle {
   readonly lastBeatAt: number | null;
   /** Beats that fired later than `maxSkewMs` or whose cadence slots were skipped. */
   readonly missedBeats: number;
+  /**
+   * Accepted heartbeat gaps exceeding one third of the resolved dead-man
+   * grace window. Zero when grace is unavailable or disabled.
+   */
+  readonly lateBeats: number;
+  /** Longest observed gap between accepted beats, in milliseconds. */
+  readonly longestGapMs: number;
   /** True once stopped (by `stop()` or by the abort signal). */
   readonly stopped: boolean;
 }
@@ -1137,6 +1144,20 @@ export async function startHeartbeat(options: HeartbeatOptions): Promise<Heartbe
   let stopped = false;
   let lastBeatAt: number | null = stored?.at ?? null;
   let missedBeats = 0;
+  let lateBeats = 0;
+  let longestGapMs = 0;
+  // Measure local acknowledgement times rather than submission start times
+  // so time spent waiting for a slow RPC or retry is included. The durable
+  // checkpoint stores a start time, so use it as the restart approximation.
+  let gapAnchor = Math.min(stored?.at ?? startedAt, startedAt);
+  const graceThirdMs = grace !== null && grace > 0n ? Number(grace * 1000n) / 3 : null;
+  function recordAcceptedGap(): void {
+    const acceptedAt = Math.max(gapAnchor, now());
+    const gapMs = acceptedAt - gapAnchor;
+    longestGapMs = Math.max(longestGapMs, gapMs);
+    if (graceThirdMs !== null && gapMs > graceThirdMs) lateBeats += 1;
+    gapAnchor = acceptedAt;
+  }
   let lastBeatSecond: number | null = stored ? Math.floor(stored.at / 1000) : null;
   // A restored checkpoint anchors the cadence to the previous accepted beat.
   // A future-skewed checkpoint is clamped to "now" so it can never stall the
@@ -1367,6 +1388,7 @@ export async function startHeartbeat(options: HeartbeatOptions): Promise<Heartbe
         continue;
       }
 
+      recordAcceptedGap();
       lastBeatAt = at;
       lastBeatSecond = second;
       persistHeartbeatState(options, storeWrites, {
@@ -1399,6 +1421,12 @@ export async function startHeartbeat(options: HeartbeatOptions): Promise<Heartbe
       get missedBeats() {
         return missedBeats;
       },
+      get lateBeats() {
+        return lateBeats;
+      },
+      get longestGapMs() {
+        return longestGapMs;
+      },
       get stopped() {
         return true;
       },
@@ -1415,6 +1443,12 @@ export async function startHeartbeat(options: HeartbeatOptions): Promise<Heartbe
     },
     get missedBeats() {
       return missedBeats;
+    },
+    get lateBeats() {
+      return lateBeats;
+    },
+    get longestGapMs() {
+      return longestGapMs;
     },
     get stopped() {
       return stopped;
